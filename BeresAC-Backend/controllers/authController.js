@@ -1,9 +1,29 @@
 const db = require('../config/db');
 const jwt = require('jsonwebtoken');
 
+const otpStore = new Map();
+
 const normalizePhone = (value) => {
   if (!value) return '';
   return String(value).trim().replace(/\s+/g, '');
+};
+
+const generateOtp = () => {
+  return String(Math.floor(100000 + Math.random() * 900000));
+};
+
+const ensureOtpValid = (phone, otp) => {
+  const normalizedPhone = normalizePhone(phone);
+  const entry = otpStore.get(normalizedPhone);
+  if (!entry) return false;
+
+  const now = Date.now();
+  if (now > entry.expiresAt) {
+    otpStore.delete(normalizedPhone);
+    return false;
+  }
+
+  return entry.code === String(otp).trim();
 };
 
 const buildAuthResponse = (user, res, message) => {
@@ -30,6 +50,68 @@ const buildAuthResponse = (user, res, message) => {
   });
 };
 
+const sendOtp = async (req, res) => {
+  try {
+    const { phone, mode } = req.body || {};
+    const normalizedPhone = normalizePhone(phone);
+
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Nomor HP wajib diisi',
+      });
+    }
+
+    if (mode === 'register') {
+      const existingUser = await db.query(
+        'SELECT * FROM users WHERE phone = $1 LIMIT 1',
+        [normalizedPhone]
+      );
+
+      if (existingUser.rows.length > 0) {
+        return res.status(409).json({
+          status: 'error',
+          message: 'Nomor HP sudah terdaftar',
+        });
+      }
+    } else {
+      const existingUser = await db.query(
+        'SELECT * FROM users WHERE phone = $1 LIMIT 1',
+        [normalizedPhone]
+      );
+
+      if (existingUser.rows.length === 0) {
+        return res.status(404).json({
+          status: 'error',
+          message: 'Nomor HP belum terdaftar',
+        });
+      }
+    }
+
+    const code = generateOtp();
+    otpStore.set(normalizedPhone, {
+      code,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'OTP berhasil dibuat',
+      data: {
+        phone: normalizedPhone,
+        otp: code,
+        expiresInSeconds: 300,
+      },
+    });
+  } catch (error) {
+    console.error('Send OTP error:', error);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal mengirim OTP',
+    });
+  }
+};
+
 const register = async (req, res) => {
   try {
     const { name, phone, otp } = req.body || {};
@@ -49,11 +131,10 @@ const register = async (req, res) => {
       });
     }
 
-    const otpValue = otp ? String(otp).trim() : '';
-    if (otpValue && otpValue.length < 4) {
+    if (!otp || !ensureOtpValid(normalizedPhone, otp)) {
       return res.status(400).json({
         status: 'error',
-        message: 'Kode OTP minimal 4 digit',
+        message: 'Kode OTP tidak valid atau sudah expired',
       });
     }
 
@@ -63,6 +144,7 @@ const register = async (req, res) => {
     );
 
     if (existingUser.rows.length > 0) {
+      otpStore.delete(normalizedPhone);
       return res.status(409).json({
         status: 'error',
         message: 'Nomor HP sudah terdaftar',
@@ -74,6 +156,7 @@ const register = async (req, res) => {
       [name.trim(), normalizedPhone, 'CUSTOMER']
     );
 
+    otpStore.delete(normalizedPhone);
     const user = result.rows[0];
     return buildAuthResponse(user, res, 'Registrasi berhasil');
   } catch (error) {
@@ -97,11 +180,10 @@ const login = async (req, res) => {
       });
     }
 
-    const otpValue = otp ? String(otp).trim() : '';
-    if (otpValue && otpValue.length < 4) {
+    if (!otp || !ensureOtpValid(normalizedPhone, otp)) {
       return res.status(400).json({
         status: 'error',
-        message: 'Kode OTP tidak valid',
+        message: 'Kode OTP tidak valid atau sudah expired',
       });
     }
 
@@ -111,12 +193,14 @@ const login = async (req, res) => {
     );
 
     if (result.rows.length === 0) {
+      otpStore.delete(normalizedPhone);
       return res.status(404).json({
         status: 'error',
         message: 'Nomor HP belum terdaftar',
       });
     }
 
+    otpStore.delete(normalizedPhone);
     const user = result.rows[0];
     return buildAuthResponse(user, res, 'Login berhasil');
   } catch (error) {
@@ -130,7 +214,7 @@ const login = async (req, res) => {
 
 const verifyOtp = async (req, res) => {
   try {
-    const { phone } = req.body || {};
+    const { phone, otp } = req.body || {};
     const normalizedPhone = normalizePhone(phone);
 
     if (!normalizedPhone) {
@@ -140,18 +224,27 @@ const verifyOtp = async (req, res) => {
       });
     }
 
+    if (!otp || !ensureOtpValid(normalizedPhone, otp)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Kode OTP tidak valid atau sudah expired',
+      });
+    }
+
     const result = await db.query(
       'SELECT * FROM users WHERE phone = $1 LIMIT 1',
       [normalizedPhone]
     );
 
     if (result.rows.length === 0) {
+      otpStore.delete(normalizedPhone);
       return res.status(404).json({
         status: 'error',
         message: 'Nomor HP belum terdaftar',
       });
     }
 
+    otpStore.delete(normalizedPhone);
     return buildAuthResponse(result.rows[0], res, 'OTP valid');
   } catch (error) {
     console.error('OTP verify error:', error);
@@ -165,5 +258,6 @@ const verifyOtp = async (req, res) => {
 module.exports = {
   register,
   login,
+  sendOtp,
   verifyOtp,
 };

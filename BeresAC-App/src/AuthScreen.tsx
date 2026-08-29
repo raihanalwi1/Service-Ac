@@ -9,9 +9,11 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 
@@ -19,9 +21,10 @@ const AUTH_BASE_URL = 'http://192.168.2.4:5000';
 
 export default function AuthScreen() {
   const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [phone, setPhone] = useState('081234567890');
-  const [name, setName] = useState('Raihan Pratama');
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
@@ -135,7 +138,7 @@ export default function AuthScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView contentContainerStyle={[styles.container, { paddingTop: Platform.OS === 'ios' ? insets.top + 12 : 16 }]}>
         <View style={styles.logoWrap}>
           <View style={styles.logoCircle}>
             <Ionicons name="snow-outline" size={32} color="#fff" />

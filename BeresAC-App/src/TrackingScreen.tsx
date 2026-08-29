@@ -1,6 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +9,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect } from '@react-navigation/native';
+import axios from 'axios';
+import MapView, { Marker } from 'react-native-maps'; // TAMBAHAN: Import MapView
+
+import ActionFooter from './components/ActionFooter';
+import ScreenHeader from './components/ScreenHeader';
 
 const statusSteps = [
   'Teknisi sedang menuju lokasi',
@@ -26,13 +31,22 @@ export default function TrackingScreen() {
     totalPrice = 75000,
     technician = 'Raka Teknisi',
     technicianPlate = 'B 1427 KTA',
+    orderId,
   } = route.params || {};
 
   const [statusIndex, setStatusIndex] = useState(0);
+  const [orderStatus, setOrderStatus] = useState('pending');
+  const [statusLoading, setStatusLoading] = useState(false);
   const [rating, setRating] = useState(0);
   const [review, setReview] = useState('');
 
-  const activeStep = statusSteps[statusIndex];
+  // TAMBAHAN: State untuk Live Tracking Maps (Bisa diupdate dari API)
+  const [customerLoc, setCustomerLoc] = useState({ latitude: -6.200000, longitude: 106.816666 });
+  const [techLoc, setTechLoc] = useState({ latitude: -6.210000, longitude: 106.820000 });
+
+  const isCancelled = ['cancelled', 'canceled', 'dibatalkan'].includes(orderStatus.toLowerCase());
+  const isCompleted = statusIndex === statusSteps.length - 1;
+  const activeStep = isCancelled ? 'Pesanan dibatalkan' : statusSteps[statusIndex];
   const nextLabel = statusIndex === statusSteps.length - 1 ? 'Selesai' : 'Update Status';
 
   const progress = useMemo(
@@ -42,27 +56,87 @@ export default function TrackingScreen() {
 
   const canSubmitRating = rating > 0 && review.trim().length > 0;
 
+  const statusToIndex = (status?: string) => {
+    const normalized = (status || '').toLowerCase();
+    if (['completed', 'done', 'selesai'].includes(normalized)) return 3;
+    if (['in_progress', 'technician_in_progress', 'working', 'proses', 'sedang dikerjakan'].includes(normalized)) return 2;
+    if (['arrived', 'technician_arrived', 'sampai_lokasi', 'tiba', 'sampai di lokasi'].includes(normalized)) return 1;
+    return 0;
+  };
+
+  const indexToStatus = ['on_the_way', 'arrived', 'in_progress', 'completed'] as const;
+
+  const loadOrderStatus = useCallback(async () => {
+    if (!orderId) return;
+    try {
+      const response = await axios.get(`http://192.168.2.4:5000/api/orders/${orderId}?t=${Date.now()}`);
+      const order = response.data?.data ?? response.data;
+      setOrderStatus(String(order?.status || 'pending'));
+      setStatusIndex(statusToIndex(order?.status));
+      
+      // Catatan: Jika API kamu mengirimkan koordinat teknisi, kamu bisa update state techLoc di sini
+      // contoh: if(order.tech_lat) setTechLoc({ latitude: order.tech_lat, longitude: order.tech_lng });
+      
+    } catch (error) {
+      console.log('Gagal mengambil status tracking:', error);
+    }
+  }, [orderId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadOrderStatus();
+      const intervalId = setInterval(loadOrderStatus, 5000);
+      return () => clearInterval(intervalId);
+    }, [loadOrderStatus])
+  );
+
+  const advanceStatus = async () => {
+    if (!orderId || statusIndex >= indexToStatus.length) return;
+    try {
+      setStatusLoading(true);
+      await axios.patch(`http://192.168.2.4:5000/api/orders/${orderId}/status`, {
+        status: indexToStatus[statusIndex],
+      });
+      await loadOrderStatus();
+    } catch (error) {
+      console.log('Gagal memperbarui status tracking:', error);
+    } finally {
+      setStatusLoading(false);
+    }
+  };
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={24} color="#1F2937" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Tracking Pesanan</Text>
-        <View style={{ width: 32 }} />
-      </View>
+    <View style={styles.safeArea}>
+      <ScreenHeader title="Tracking Pesanan" onBack={() => navigation.goBack()} />
 
       <ScrollView contentContainerStyle={styles.container}>
+        {!isCancelled && (
         <View style={styles.mapCard}>
+          {/* BAGIAN MAPS YANG DIUBAH MENJADI LIVE */}
           <View style={styles.mapHud}>
-            <View style={styles.marker} />
-            <View style={[styles.routeDot, styles.routeDotOne]} />
-            <View style={[styles.routeDot, styles.routeDotTwo]} />
-            <View style={[styles.routeDot, styles.routeDotThree]} />
-            <View style={styles.driverMarker}>
-              <Ionicons name="bicycle" size={18} color="#fff" />
-            </View>
+            <MapView
+              style={StyleSheet.absoluteFillObject}
+              initialRegion={{
+                latitude: (customerLoc.latitude + techLoc.latitude) / 2,
+                longitude: (customerLoc.longitude + techLoc.longitude) / 2,
+                latitudeDelta: 0.05,
+                longitudeDelta: 0.05,
+              }}
+            >
+              {/* Marker Lokasi Pelanggan */}
+              <Marker coordinate={customerLoc} title="Lokasi Kamu">
+                <View style={[styles.marker, { position: 'relative', left: 0, top: 0 }]} />
+              </Marker>
+              
+              {/* Marker Lokasi Teknisi */}
+              <Marker coordinate={techLoc} title="Teknisi">
+                <View style={[styles.driverMarker, { position: 'relative', right: 0, bottom: 0 }]}>
+                  <Ionicons name="bicycle" size={18} color="#fff" />
+                </View>
+              </Marker>
+            </MapView>
           </View>
+          {/* SELESAI BAGIAN MAPS */}
 
           <View style={styles.routeInfo}>
             <Text style={styles.routeTitle}>{title}</Text>
@@ -70,6 +144,7 @@ export default function TrackingScreen() {
             <Text style={styles.routeMeta}>Total: Rp {totalPrice.toLocaleString('id-ID')}</Text>
           </View>
         </View>
+        )}
 
         <View style={styles.techCard}>
           <View style={styles.techAvatar}>
@@ -82,13 +157,17 @@ export default function TrackingScreen() {
           </View>
         </View>
 
-        <View style={styles.progressCard}>
+        <View style={[styles.progressCard, isCancelled && styles.cancelledCard]}>
           <Text style={styles.sectionTitle}>Progress Pekerjaan</Text>
-          <View style={styles.progressBarBg}>
-            <View style={[styles.progressBarFill, { width: `${progress}%` }]} />
-          </View>
+          {isCancelled ? (
+            <Text style={styles.cancelledText}>Pesanan ini dibatalkan dan tidak dilanjutkan.</Text>
+          ) : (
+            <View style={styles.progressBarBg}>
+              <View style={[styles.progressBarFill, { width: `${progress}%` }]} />
+            </View>
+          )}
 
-          {statusSteps.map((step, index) => {
+          {!isCancelled && statusSteps.map((step, index) => {
             const isDone = index <= statusIndex;
             return (
               <View key={step} style={styles.stepRow}>
@@ -101,7 +180,7 @@ export default function TrackingScreen() {
           })}
         </View>
 
-        {statusIndex === statusSteps.length - 1 && (
+        {isCompleted && !isCancelled && (
           <View style={styles.ratingCard}>
             <Text style={styles.sectionTitle}>Rating & Review</Text>
             <View style={styles.starRow}>
@@ -128,14 +207,17 @@ export default function TrackingScreen() {
         )}
       </ScrollView>
 
-      <View style={styles.footer}>
-        {statusIndex < statusSteps.length - 1 ? (
+      <ActionFooter>
+        {!isCancelled && statusIndex < statusSteps.length - 1 ? (
           <TouchableOpacity
             style={styles.primaryBtn}
-            onPress={() => setStatusIndex((index) => Math.min(index + 1, statusSteps.length - 1))}
+            onPress={advanceStatus}
+            disabled={statusLoading}
           >
-            <Text style={styles.primaryBtnText}>{nextLabel}</Text>
+            <Text style={styles.primaryBtnText}>{statusLoading ? 'Memperbarui...' : nextLabel}</Text>
           </TouchableOpacity>
+        ) : isCancelled ? (
+          <Text style={styles.footerText}>Pesanan dibatalkan</Text>
         ) : (
           <TouchableOpacity
             style={[styles.primaryBtn, !canSubmitRating && styles.primaryBtnDisabled]}
@@ -145,26 +227,14 @@ export default function TrackingScreen() {
             <Text style={styles.primaryBtnText}>Kirim Rating</Text>
           </TouchableOpacity>
         )}
-      </View>
-    </SafeAreaView>
+      </ActionFooter>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#F5F7FB' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
-  },
-  backBtn: { padding: 4 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#111827' },
-  container: { padding: 20, paddingBottom: 110 },
+  container: { padding: 20, paddingBottom: 130 },
   mapCard: {
     backgroundColor: '#fff',
     borderRadius: 18,
@@ -256,6 +326,24 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
+  cancelledCard: {
+    backgroundColor: '#FDE7E7',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  cancelledText: {
+    color: '#B91C1C',
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 12,
+  },
+  footerText: {
+    flex: 1,
+    color: '#B91C1C',
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
   sectionTitle: { fontSize: 16, fontWeight: '800', color: '#111827' },
   progressBarBg: {
     height: 8,
@@ -316,22 +404,12 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     color: '#111827',
   },
-  footer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: '#fff',
-    borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-  },
   primaryBtn: {
     backgroundColor: '#007BFF',
     borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',
+    width: '100%',
   },
   primaryBtnDisabled: {
     backgroundColor: '#A5B4FC',

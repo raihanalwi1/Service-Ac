@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Animated,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
-  View,
+  View, // Ganti SafeAreaView jadi View biasa
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import axios from 'axios';
+
+import ActionFooter from './components/ActionFooter';
+import ScreenHeader from './components/ScreenHeader';
+import Skeleton from './components/Skeleton';
 
 type TechnicianData = {
   id?: number | string;
@@ -116,14 +118,8 @@ export default function OrderStatusScreen() {
   const isTracking = phase === 'tracking';
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={24} color="#1F2937" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Status Pesanan</Text>
-        <View style={{ width: 32 }} />
-      </View>
+    <View style={styles.safeArea}>
+      <ScreenHeader title="Status Pesanan" onBack={() => navigation.goBack()} />
 
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.resultCard}>
@@ -157,37 +153,41 @@ export default function OrderStatusScreen() {
         </Text>
 
         {loading ? (
-          <View style={styles.loadingWrap}>
-            <ActivityIndicator size="small" color="#007BFF" />
-            <Text style={styles.loadingText}>Mengambil data pesanan...</Text>
-          </View>
-        ) : null}
-
-        {(isFound || isTracking) && (
           <View style={styles.techCard}>
-            <View style={styles.techAvatar}>
-              <Text style={styles.avatarText}>{technicianName.slice(0, 2).toUpperCase()}</Text>
-            </View>
-
-            <View style={styles.techInfo}>
-              <Text style={styles.techName}>{technicianName}</Text>
-              <Text style={styles.techMeta}>Motor: {technicianMotor}</Text>
-              <Text style={styles.techMeta}>Jarak: {technicianDistance.toFixed(1)} km</Text>
-            </View>
-
-            <View style={styles.techActions}>
-              <TouchableOpacity style={styles.iconBtn}>
-                <Ionicons name="chatbubble-ellipses-outline" size={18} color="#007BFF" />
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.iconBtn}>
-                <Ionicons name="call-outline" size={18} color="#007BFF" />
-              </TouchableOpacity>
+            <Skeleton width={56} height={56} borderRadius={28} style={{ marginRight: 12 }} />
+            <View style={{ flex: 1, gap: 6 }}>
+              <Skeleton width="60%" height={18} />
+              <Skeleton width="40%" height={12} />
+              <Skeleton width="50%" height={12} />
             </View>
           </View>
+        ) : (
+          (isFound || isTracking) && (
+            <View style={styles.techCard}>
+              <View style={styles.techAvatar}>
+                <Text style={styles.avatarText}>{technicianName.slice(0, 2).toUpperCase()}</Text>
+              </View>
+
+              <View style={styles.techInfo}>
+                <Text style={styles.techName}>{technicianName}</Text>
+                <Text style={styles.techMeta}>Motor: {technicianMotor}</Text>
+                <Text style={styles.techMeta}>Jarak: {technicianDistance.toFixed(1)} km</Text>
+              </View>
+
+              <View style={styles.techActions}>
+                <TouchableOpacity style={styles.iconBtn}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={18} color="#007BFF" />
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.iconBtn}>
+                  <Ionicons name="call-outline" size={18} color="#007BFF" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          )
         )}
       </ScrollView>
 
-      <View style={styles.footer}>
+      <ActionFooter>
         {isSearching ? (
           <Text style={styles.footerText}>Sedang mencari teknisi terdekat...</Text>
         ) : (
@@ -198,25 +198,13 @@ export default function OrderStatusScreen() {
             <Text style={styles.primaryBtnText}>{isTracking ? 'Lihat Tracking' : 'Lanjut ke Tracking'}</Text>
           </TouchableOpacity>
         )}
-      </View>
-    </SafeAreaView>
+      </ActionFooter>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#F5F7FB' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
-  },
-  backBtn: { padding: 4 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#111827' },
   container: { padding: 20, paddingBottom: 100 },
   resultCard: {
     backgroundColor: '#fff',
@@ -281,17 +269,6 @@ const styles = StyleSheet.create({
     color: '#1F2937',
     marginBottom: 18,
   },
-  loadingWrap: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 18,
-    gap: 8,
-  },
-  loadingText: {
-    color: '#4B5563',
-    fontSize: 13,
-  },
   techCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -325,17 +302,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  footer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: '#fff',
-    borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
   },
   footerText: {
     color: '#4B5563',

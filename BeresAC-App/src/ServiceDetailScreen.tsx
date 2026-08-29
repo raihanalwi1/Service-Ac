@@ -1,21 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  View,
+  View, // Ganti SafeAreaView jadi View biasa
   Text,
   StyleSheet,
-  SafeAreaView,
   TouchableOpacity,
   ScrollView,
   TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
+import MapView, { Marker } from 'react-native-maps';
 import axios from 'axios';
 
+import ActionFooter from './components/ActionFooter';
+import ScreenHeader from './components/ScreenHeader';
+
 const paymentMethods = ['E-Wallet', 'Transfer', 'Cash'] as const;
+
+const DEFAULT_LOCATION = 'Jakarta Pusat, Indonesia';
 
 export default function ServiceDetailScreen() {
   const navigation = useNavigation<any>();
@@ -24,12 +32,109 @@ export default function ServiceDetailScreen() {
   const { title = 'Detail Layanan', basePrice = 75000 } = route.params || {};
 
   const [qty, setQty] = useState(1);
-  const [location, setLocation] = useState('Jl. Raya Cakung No. 88, Jakarta Timur');
+  const [location, setLocation] = useState(DEFAULT_LOCATION);
   const [landmark, setLandmark] = useState('Patokan depan minimarket 24 jam');
   const [payment, setPayment] = useState<(typeof paymentMethods)[number]>('E-Wallet');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [mapRegion, setMapRegion] = useState({
+    latitude: -6.2088,
+    longitude: 106.8456,
+    latitudeDelta: 0.02,
+    longitudeDelta: 0.02,
+  });
+
+  useEffect(() => {
+    const loadSavedLocation = async () => {
+      try {
+        const saved = await AsyncStorage.getItem('beresac_user_location');
+        const fallbackLocation = saved && saved.trim() ? saved.trim() : DEFAULT_LOCATION;
+        setLocation(fallbackLocation);
+
+        if (saved && saved.trim()) {
+          const geocoded = await Location.geocodeAsync(saved.trim());
+          const target = geocoded[0];
+          if (target) {
+            setMapRegion({
+              latitude: target.latitude,
+              longitude: target.longitude,
+              latitudeDelta: 0.02,
+              longitudeDelta: 0.02,
+            });
+            return;
+          }
+        }
+
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+          const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          setMapRegion({
+            latitude: current.coords.latitude,
+            longitude: current.coords.longitude,
+            latitudeDelta: 0.02,
+            longitudeDelta: 0.02,
+          });
+          const geo = await Location.reverseGeocodeAsync({
+            latitude: current.coords.latitude,
+            longitude: current.coords.longitude,
+          });
+          const place: any = geo[0];
+          const formatted = [place?.street, place?.district, place?.city, place?.region].filter(Boolean).join(', ');
+          const resolvedLocation = formatted || DEFAULT_LOCATION;
+          setLocation(resolvedLocation);
+          await AsyncStorage.setItem('beresac_user_location', resolvedLocation);
+        } else {
+          setMapRegion({
+            latitude: -6.2088,
+            longitude: 106.8456,
+            latitudeDelta: 0.02,
+            longitudeDelta: 0.02,
+          });
+          await AsyncStorage.setItem('beresac_user_location', DEFAULT_LOCATION);
+        }
+      } catch (error) {
+        console.log('Gagal ambil lokasi tersimpan:', error);
+        setLocation(DEFAULT_LOCATION);
+        await AsyncStorage.setItem('beresac_user_location', DEFAULT_LOCATION);
+      }
+    };
+
+    loadSavedLocation();
+  }, []);
+
+  useEffect(() => {
+    AsyncStorage.getItem('beresac_payment_method').then((savedPayment) => {
+      if (savedPayment && paymentMethods.includes(savedPayment as (typeof paymentMethods)[number])) {
+        setPayment(savedPayment as (typeof paymentMethods)[number]);
+      }
+    });
+  }, []);
 
   const totalPrice = useMemo(() => qty * basePrice, [qty, basePrice]);
+
+  const persistLocation = async (nextLocation: string) => {
+    const value = nextLocation.trim();
+    if (!value) return;
+    await AsyncStorage.setItem('beresac_user_location', value);
+  };
+
+  const updateAddressFromMap = async (latitude: number, longitude: number) => {
+    try {
+      const geocode = await Location.reverseGeocodeAsync({ latitude, longitude });
+      const place: any = geocode[0];
+      const formatted = [
+        place?.street,
+        place?.district,
+        place?.city,
+        place?.region,
+      ].filter(Boolean).join(', ');
+
+      const finalAddress = formatted || `Lat ${latitude.toFixed(4)}, Long ${longitude.toFixed(4)}`;
+      setLocation(finalAddress);
+      await persistLocation(finalAddress);
+    } catch (error) {
+      console.log('Gagal format lokasi map:', error);
+    }
+  };
 
   const handleCreateOrder = async () => {
     try {
@@ -44,14 +149,23 @@ export default function ServiceDetailScreen() {
         return;
       }
 
+      const cleanedLocation = (location || '').trim() || DEFAULT_LOCATION;
+      const cleanedLandmark = (landmark || '').trim() || 'Patokan rumah';
+
+      setLocation(cleanedLocation);
+      setLandmark(cleanedLandmark);
+      await persistLocation(cleanedLocation);
+
       const response = await axios.post('http://192.168.2.4:5000/api/orders', {
         customer_id: user.id,
         service_title: title,
         qty,
         total_price: totalPrice,
-        address: location,
-        landmark,
+        address: cleanedLocation,
+        landmark: cleanedLandmark,
         payment_method: payment,
+        latitude: mapRegion.latitude,
+        longitude: mapRegion.longitude,
       });
 
       if (response?.data?.status === 'success') {
@@ -77,16 +191,14 @@ export default function ServiceDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={24} color="#333" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{title}</Text>
-        <View style={{ width: 32 }} />
-      </View>
+    <View style={styles.safeArea}>
+      <ScreenHeader title={title} onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={styles.container}>
+      <KeyboardAvoidingView
+        style={styles.keyboardArea}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Jumlah Unit AC</Text>
           <Text style={styles.cardSub}>Pilih berapa unit AC yang mau dikerjakan</Text>
@@ -111,23 +223,66 @@ export default function ServiceDetailScreen() {
         <View style={styles.card}>
           <View style={styles.locationHeader}>
             <Text style={styles.cardTitle}>Alamat</Text>
-            <TouchableOpacity style={styles.locateBtn}>
+            <TouchableOpacity
+              style={styles.locateBtn}
+              onPress={async () => {
+                try {
+                  const saved = await AsyncStorage.getItem('beresac_user_location');
+                  if (saved && saved.trim()) {
+                    setLocation(saved.trim());
+                    Alert.alert('Lokasi terpakai', 'Alamat dari lokasi Anda sudah dimasukkan ke form order.');
+                  } else {
+                    Alert.alert('Lokasi', 'Belum ada lokasi tersimpan. Silakan gunakan lokasi dari Home.');
+                  }
+                } catch (error) {
+                  console.log('Gagal membaca lokasi tersimpan:', error);
+                }
+              }}
+            >
               <Ionicons name="navigate" size={16} color="#007BFF" />
               <Text style={styles.locateBtnText}>Pin Lokasi</Text>
             </TouchableOpacity>
           </View>
 
-          <View style={styles.mapPreview}>
-            <View style={styles.mapMarker} />
-            <View style={styles.mapDot} />
-            <View style={styles.mapDotTwo} />
+          <View style={styles.mapContainer}>
+            <MapView
+              style={styles.mapPreview}
+              region={mapRegion}
+              onRegionChangeComplete={(region) => {
+                setMapRegion(region);
+                updateAddressFromMap(region.latitude, region.longitude);
+              }}
+            >
+              <Marker
+                coordinate={{
+                  latitude: mapRegion.latitude,
+                  longitude: mapRegion.longitude,
+                }}
+                draggable
+                onDragEnd={(event) => {
+                  const { latitude, longitude } = event.nativeEvent.coordinate;
+                  const nextRegion = {
+                    latitude,
+                    longitude,
+                    latitudeDelta: mapRegion.latitudeDelta,
+                    longitudeDelta: mapRegion.longitudeDelta,
+                  };
+                  setMapRegion(nextRegion);
+                  updateAddressFromMap(latitude, longitude);
+                }}
+              />
+            </MapView>
           </View>
 
           <Text style={styles.label}>Alamat lengkap</Text>
           <TextInput
             style={styles.input}
             value={location}
-            onChangeText={setLocation}
+            onChangeText={(value) => {
+              const nextValue = value || DEFAULT_LOCATION;
+              setLocation(nextValue);
+              persistLocation(nextValue);
+            }}
             multiline
           />
 
@@ -135,7 +290,10 @@ export default function ServiceDetailScreen() {
           <TextInput
             style={styles.input}
             value={landmark}
-            onChangeText={setLandmark}
+            onChangeText={(value) => {
+              const nextValue = value || 'Patokan rumah';
+              setLandmark(nextValue);
+            }}
             multiline
           />
         </View>
@@ -164,8 +322,9 @@ export default function ServiceDetailScreen() {
           </Text>
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
 
-      <View style={styles.footer}>
+      <ActionFooter>
         <View>
           <Text style={styles.totalLabel}>Estimasi Biaya</Text>
           <Text style={styles.totalPrice}>Rp {totalPrice.toLocaleString('id-ID')}</Text>
@@ -181,26 +340,15 @@ export default function ServiceDetailScreen() {
             <Text style={styles.nextBtnText}>Pesan Sekarang</Text>
           )}
         </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+      </ActionFooter>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#FAFAFA' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-  },
-  backBtn: { padding: 4 },
-  headerTitle: { fontSize: 18, fontWeight: 'bold', color: '#333' },
-  container: { padding: 20, paddingBottom: 120 },
+  keyboardArea: { flex: 1 },
+  container: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 140 },
   card: {
     backgroundColor: '#fff',
     borderRadius: 16,
@@ -245,42 +393,17 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   locateBtnText: { color: '#007BFF', fontWeight: '600', marginLeft: 4 },
-  mapPreview: {
-    height: 120,
-    backgroundColor: '#DCEEFF',
-    borderRadius: 12,
+  mapContainer: {
+    height: 180,
+    borderRadius: 14,
     overflow: 'hidden',
     marginBottom: 16,
-    position: 'relative',
+    borderWidth: 1,
+    borderColor: '#D9E7F5',
   },
-  mapMarker: {
-    position: 'absolute',
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#007BFF',
-    borderWidth: 4,
-    borderColor: '#fff',
-    left: 120,
-    top: 34,
-  },
-  mapDot: {
-    position: 'absolute',
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#93C5FD',
-    left: 60,
-    top: 86,
-  },
-  mapDotTwo: {
-    position: 'absolute',
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#93C5FD',
-    right: 70,
-    bottom: 24,
+  mapPreview: {
+    flex: 1,
+    backgroundColor: '#DCEEFF',
   },
   label: {
     fontSize: 12,
@@ -328,20 +451,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   infoText: { fontSize: 13, color: '#007BFF', marginLeft: 8, flex: 1 },
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: '#fff',
-    padding: 16,
-    paddingBottom: 24,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#eee',
-  },
   totalLabel: { fontSize: 12, color: 'gray' },
   totalPrice: { fontSize: 18, fontWeight: 'bold', color: '#007BFF' },
   nextBtn: {

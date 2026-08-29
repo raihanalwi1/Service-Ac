@@ -34,6 +34,85 @@ const getOrderById = async (req, res) => {
   }
 };
 
+const getOrdersByCustomer = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+
+    if (!customerId) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Customer ID wajib diisi',
+      });
+    }
+
+    const result = await db.query(
+      `
+        SELECT o.*, st.title AS service_title, st.base_price
+        FROM orders o
+        LEFT JOIN service_types st ON st.id = o.service_type_id
+        WHERE o.customer_id = $1
+        ORDER BY o.created_at DESC
+      `,
+      [Number(customerId)]
+    );
+
+    return res.status(200).json({
+      status: 'success',
+      data: result.rows,
+    });
+  } catch (error) {
+    console.error('Get customer orders error:', error);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal mengambil riwayat order',
+    });
+  }
+};
+
+const updateOrderStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body || {};
+    const allowedStatuses = ['pending', 'on_the_way', 'arrived', 'in_progress', 'completed', 'cancelled'];
+
+    if (!allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Status order tidak valid',
+      });
+    }
+
+    const result = await db.query(
+      `
+        UPDATE orders
+        SET status = $1
+        WHERE id = $2
+        RETURNING *
+      `,
+      [status, id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'Order tidak ditemukan',
+      });
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Status order berhasil diperbarui',
+      data: result.rows[0],
+    });
+  } catch (error) {
+    console.error('Update order status error:', error);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Gagal memperbarui status order',
+    });
+  }
+};
+
 const createOrder = async (req, res) => {
   try {
     const {
@@ -131,4 +210,6 @@ const createOrder = async (req, res) => {
 module.exports = {
   createOrder,
   getOrderById,
+  getOrdersByCustomer,
+  updateOrderStatus,
 };
