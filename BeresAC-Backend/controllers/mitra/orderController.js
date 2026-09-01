@@ -85,7 +85,7 @@ const getNearbyOrders = async (req, res) => {
       `SELECT o.*, u.name as customer_name, u.phone as customer_phone, s.title as service_title
        FROM orders o
        JOIN users u ON o.customer_id = u.id
-       LEFT JOIN services s ON o.service_id = s.id
+       LEFT JOIN service_types s ON o.service_type_id = s.id
        WHERE o.status = 'pending' AND o.latitude IS NOT NULL AND o.longitude IS NOT NULL
        LIMIT 20`
     );
