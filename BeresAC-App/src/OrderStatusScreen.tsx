@@ -193,7 +193,15 @@ export default function OrderStatusScreen() {
         ) : (
           <TouchableOpacity
             style={styles.primaryBtn}
-            onPress={() => navigation.navigate('Tracking', { title, totalPrice, technician: technicianName, technicianPlate: technicianMotor })}
+            onPress={() =>
+              navigation.navigate('Tracking', {
+                title,
+                totalPrice,
+                orderId,
+                technician: technicianName,
+                technicianPlate: technicianMotor,
+              })
+            }
           >
             <Text style={styles.primaryBtnText}>{isTracking ? 'Lihat Tracking' : 'Lanjut ke Tracking'}</Text>
           </TouchableOpacity>

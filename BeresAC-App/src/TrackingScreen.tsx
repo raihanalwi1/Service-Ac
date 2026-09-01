@@ -33,6 +33,7 @@ export default function TrackingScreen() {
     technicianPlate = 'B 1427 KTA',
     orderId,
   } = route.params || {};
+  const currentOrderId = orderId ?? route.params?.id ?? null;
 
   const [statusIndex, setStatusIndex] = useState(0);
   const [orderStatus, setOrderStatus] = useState('pending');
@@ -67,9 +68,9 @@ export default function TrackingScreen() {
   const indexToStatus = ['on_the_way', 'arrived', 'in_progress', 'completed'] as const;
 
   const loadOrderStatus = useCallback(async () => {
-    if (!orderId) return;
+    if (!currentOrderId) return;
     try {
-      const response = await axios.get(`http://192.168.2.4:5000/api/orders/${orderId}?t=${Date.now()}`);
+      const response = await axios.get(`http://192.168.2.4:5000/api/orders/${currentOrderId}?t=${Date.now()}`);
       const order = response.data?.data ?? response.data;
       setOrderStatus(String(order?.status || 'pending'));
       setStatusIndex(statusToIndex(order?.status));
@@ -91,10 +92,10 @@ export default function TrackingScreen() {
   );
 
   const advanceStatus = async () => {
-    if (!orderId || statusIndex >= indexToStatus.length) return;
+    if (!currentOrderId || statusIndex >= indexToStatus.length) return;
     try {
       setStatusLoading(true);
-      await axios.patch(`http://192.168.2.4:5000/api/orders/${orderId}/status`, {
+      await axios.patch(`http://192.168.2.4:5000/api/orders/${currentOrderId}/status`, {
         status: indexToStatus[statusIndex],
       });
       await loadOrderStatus();
